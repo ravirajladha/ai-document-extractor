@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Document Extractor</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 860px; margin: 2rem auto; padding: 0 1rem; color: #222; }
+  fieldset { border: 1px solid #ccc; border-radius: 8px; margin-bottom: 1.2rem; padding: 1rem; }
+  button { padding: .45rem 1rem; cursor: pointer; }
+  pre { background: #f5f5f5; padding: 1rem; border-radius: 6px; overflow: auto; max-height: 420px; }
+  .warn { color: #a15c00; } .ok { color: #1a7f37; }
+  table { border-collapse: collapse; width: 100%; } td, th { border-bottom: 1px solid #eee; padding: .3rem; text-align: left; }
+</style>
+</head>
+<body>
+<h1>AI Document Extractor</h1>
+<p>Upload an invoice, receipt or resume (PDF or image). Claude extracts structured JSON; arithmetic checks flag mismatches.</p>
+
+<fieldset>
+  <legend>1. Extract</legend>
+  <input type="file" id="file" accept=".pdf,image/*">
+  <select id="docType"><option>invoice</option><option>receipt</option><option>resume</option></select>
+  <button id="extractBtn">Extract</button>
+  <div id="status"></div>
+  <ul id="warnings"></ul>
+  <pre id="result" hidden></pre>
+</fieldset>
+
+<fieldset>
+  <legend>2. Ask a question about the last extracted document</legend>
+  <input id="question" size="60" placeholder="e.g. What is the payment due date?">
+  <button id="askBtn">Ask</button>
+  <p id="answer"></p>
+  <ul id="citations"></ul>
+</fieldset>
+
+<fieldset>
+  <legend>3. History</legend>
+  <button id="refreshBtn">Refresh</button>
+  <table><thead><tr><th>ID</th><th>File</th><th>Type</th><th>Status</th><th></th></tr></thead><tbody id="docs"></tbody></table>
+</fieldset>
+
+<script>
+const $ = (id) => document.getElementById(id);
+let lastId = null;
+
+function li(text, cls) { const el = document.createElement("li"); el.textContent = text; if (cls) el.className = cls; return el; }
+
+$("extractBtn").onclick = async () => {
+  const f = $("file").files[0];
+  if (!f) return alert("Choose a file first");
+  const form = new FormData();
+  form.append("file", f);
+  form.append("doc_type", $("docType").value);
+  $("status").textContent = "Extracting... (this can take a few seconds)";
+  $("warnings").replaceChildren();
+  const res = await fetch("/extract", { method: "POST", body: form });
+  const body = await res.json();
+  if (!res.ok) { $("status").textContent = "Error: " + (body.detail || res.status); return; }
+  lastId = body.id;
+  $("status").innerHTML = "";
+  $("status").append(li(body.needs_review ? "Needs review" : "All checks passed", body.needs_review ? "warn" : "ok"));
+  body.warnings.forEach((w) => $("warnings").append(li(w, "warn")));
+  $("result").hidden = false;
+  $("result").textContent = JSON.stringify(body.data, null, 2);
+  loadDocs();
+};
+
+$("askBtn").onclick = async () => {
+  if (lastId === null) return alert("Extract a document first");
+  const form = new FormData();
+  form.append("document_id", lastId);
+  form.append("question", $("question").value);
+  $("answer").textContent = "Thinking...";
+  const res = await fetch("/ask", { method: "POST", body: form });
+  const body = await res.json();
+  if (!res.ok) { $("answer").textContent = "Error: " + (body.detail || res.status); return; }
+  $("answer").textContent = body.answer;
+  $("citations").replaceChildren(...body.citations.map((c) =>
+    li(`p.${c.start_page ?? "?"}${c.end_page && c.end_page !== c.start_page ? "-" + c.end_page : ""}: "${c.cited_text.trim()}"`)));
+};
+
+async function loadDocs() {
+  const docs = await (await fetch("/documents")).json();
+  $("docs").replaceChildren(...docs.map((d) => {
+    const tr = document.createElement("tr");
+    [d.id, d.filename, d.doc_type, d.needs_review ? "needs review" : "ok"].forEach((v) => {
+      const td = document.createElement("td"); td.textContent = v; tr.append(td);
+    });
+    const td = document.createElement("td");
+    const a = document.createElement("a"); a.href = `/documents/${d.id}/csv`; a.textContent = "CSV";
+    td.append(a); tr.append(td);
+    return tr;
+  }));
+}
+$("refreshBtn").onclick = loadDocs;
+loadDocs();
+</script>
+</body>
+</html>

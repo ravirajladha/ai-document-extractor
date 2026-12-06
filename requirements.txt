@@ -1,0 +1,7 @@
+# Runtime dependencies (pinned)
+anthropic==2.17.0
+fastapi==0.165.2
+uvicorn==0.55.0
+python-multipart==0.0.34
+python-dotenv==1.2.4
+pydantic==2.14.4
